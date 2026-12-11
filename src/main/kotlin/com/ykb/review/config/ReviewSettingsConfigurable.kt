@@ -40,7 +40,13 @@ class ReviewSettingsConfigurable : Configurable {
             ui.showInlaysCheck.isSelected != s.showFindingInlays ||
             ui.repoInstructions() != s.repoInstructions.filterValues { it.isNotBlank() } ||
             ui.sharedRulesRepoField.text.trim() != s.sharedRulesRepo ||
-            ui.sharedRulesBranchField.text.trim().ifEmpty { "master" } != s.sharedRulesBranch
+            ui.sharedRulesBranchField.text.trim() != s.sharedRulesBranch ||
+            ui.minConfidenceCombo.selectedItem != s.minConfidence ||
+            ui.contextLines != s.contextLines ||
+            ui.enclosingContextCheck.isSelected != s.enclosingContext ||
+            ui.verificationEnabledCheck.isSelected != s.verificationEnabled ||
+            ui.verificationMinScore != s.verificationMinScore ||
+            ui.incrementalReviewCheck.isSelected != s.incrementalReview
     }
 
     override fun apply() {
@@ -85,7 +91,13 @@ class ReviewSettingsConfigurable : Configurable {
         s.showFindingInlays = ui.showInlaysCheck.isSelected
         s.repoInstructions = ui.repoInstructions().toMutableMap()
         s.sharedRulesRepo = ui.sharedRulesRepoField.text.trim()
-        s.sharedRulesBranch = ui.sharedRulesBranchField.text.trim().ifEmpty { "master" }
+        s.sharedRulesBranch = ui.sharedRulesBranchField.text.trim()
+        s.minConfidence = (ui.minConfidenceCombo.selectedItem as? String) ?: "medium"
+        s.contextLines = ui.contextLines.coerceIn(0, 200)
+        s.enclosingContext = ui.enclosingContextCheck.isSelected
+        s.verificationEnabled = ui.verificationEnabledCheck.isSelected
+        s.verificationMinScore = ui.verificationMinScore.coerceIn(0, 10)
+        s.incrementalReview = ui.incrementalReviewCheck.isSelected
         SharedInstructions.instance.invalidate()
 
         // Gizli bilgiler yalnızca yeni değer yazıldıysa güncellenir.
@@ -112,6 +124,12 @@ class ReviewSettingsConfigurable : Configurable {
         ui.setRepoInstructions(s.repoInstructions.filterValues { it.isNotBlank() })
         ui.sharedRulesRepoField.text = s.sharedRulesRepo
         ui.sharedRulesBranchField.text = s.sharedRulesBranch
+        ui.minConfidenceCombo.selectedItem = s.minConfidence
+        ui.contextLinesSpinner.value = s.contextLines.coerceIn(0, 200)
+        ui.enclosingContextCheck.isSelected = s.enclosingContext
+        ui.verificationEnabledCheck.isSelected = s.verificationEnabled
+        ui.verificationMinScoreSpinner.value = s.verificationMinScore.coerceIn(0, 10)
+        ui.incrementalReviewCheck.isSelected = s.incrementalReview
         ui.updateSecretHints(s)
         ui.syncDependentState()
     }

@@ -52,7 +52,28 @@ class ReviewSettingsState : PersistentStateComponent<ReviewSettingsState> {
 
     /** Ortak talimat reposu (`PROJECT/slug`, aynı Bitbucket sunucusunda); boşsa yalnızca IDE talimatları kullanılır. */
     var sharedRulesRepo: String = ""
-    var sharedRulesBranch: String = "master"
+
+    /** Ortak talimat reposunun dalı; boşsa reponun varsayılan dalı (VS Code ile aynı). */
+    var sharedRulesBranch: String = ""
+
+    // İnceleme kalitesi (VS Code `review.*` ayarlarıyla aynı anlam ve varsayılanlar)
+    /** Gösterilecek/yayımlanacak bulgular için en düşük model güveni: "low" | "medium" | "high". */
+    var minConfidence: String = "medium"
+
+    /** Her değişikliğin üstünde ve altında modele verilen dosya satırı; 0 bağlamı kapatır. */
+    var contextLines: Int = 20
+
+    /** Bağlam penceresini değişikliği içeren fonksiyon/metodun tamamına genişlet. */
+    var enclosingContext: Boolean = true
+
+    /** Bulguları ikinci bir model çağrısıyla 0–10 puanla. */
+    var verificationEnabled: Boolean = true
+
+    /** Yayın için gereken en düşük doğrulama puanı (0–10). */
+    var verificationMinScore: Int = 5
+
+    /** PR daha önce AI ile incelendiyse yalnızca son incelenen commit'ten sonrasını incele. */
+    var incrementalReview: Boolean = true
 
     // Arayüz tercihleri
     /** İnceleme sonucunun işlenme biçimi: "ask" (her seferinde sor) | "ide" (yalnızca IDE) | "publish" (Bitbucket'a yaz). */
@@ -137,6 +158,9 @@ class ReviewSettingsState : PersistentStateComponent<ReviewSettingsState> {
 
     override fun loadState(state: ReviewSettingsState) {
         XmlSerializerUtil.copyBean(state, this)
+        if (minConfidence !in listOf("low", "medium", "high")) minConfidence = "medium"
+        contextLines = contextLines.coerceIn(0, 200)
+        verificationMinScore = verificationMinScore.coerceIn(0, 10)
         if (complexModelName.isNotBlank()) {
             modelName = complexModelName
             complexModelName = ""

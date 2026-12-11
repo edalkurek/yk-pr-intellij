@@ -20,6 +20,7 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.util.messages.Topic
 import com.ykb.review.ai.ChatClient
 import com.ykb.review.ai.DiffFilter
+import com.ykb.review.ai.FileContext
 import com.ykb.review.ai.LLMClient
 import com.ykb.review.ai.ReviewContext
 import com.ykb.review.ai.ReviewEngine
@@ -27,6 +28,7 @@ import com.ykb.review.ai.ReviewEngineOptions
 import com.ykb.review.ai.ReviewFinding
 import com.ykb.review.ai.ReviewMerger
 import com.ykb.review.ai.ReviewResult
+import com.ykb.review.ai.VerificationSummary
 import com.ykb.review.bitbucket.PullRequest
 import com.ykb.review.bitbucket.PullRequestRef
 import com.ykb.review.bitbucket.PullRequestUrlParser
@@ -38,9 +40,11 @@ import com.ykb.review.local.LocalReviewScopeResolver
 import com.ykb.review.local.LocalReviewTarget
 import com.ykb.review.review.ReviewCoordinator
 import com.ykb.review.review.ReviewOutcome
+import com.ykb.review.util.safeMessage
 import java.awt.datatransfer.DataFlavor
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicLong
 
 /** Tool window'da gösterilen bir inceleme sonucu. */
@@ -241,7 +245,7 @@ class ReviewSessionService(private val project: Project) {
             override fun onSuccess() {
                 val result = outcome ?: return
                 val title = "PR #${ref.pullRequestId} · ${result.pullRequest.title}"
-                val session = ReviewSession(title, result.review, result, localRoot ?: project.basePath, workingCopyMatches = headMatches)
+                val session = withLowConfidence(ReviewSession(title, result.review, result, localRoot ?: project.basePath, workingCopyMatches = headMatches))
                 highlight(session)
                 val message = when {
                     result.skippedDuplicate -> "Bu commit için yorum zaten mevcut; tekrar yayınlanmadı."
@@ -444,6 +448,10 @@ class ReviewSessionService(private val project: Project) {
                         .joinToString("\n\nYerel inceleme kapsamı:\n")
                     val input = DiffFilter.maskSecrets(snapshot.diff)
                     val model = ConfigValidation.modelName(settings.modelName, "Model adı")
+                    val fileContext = FileContext.collect(snapshot.diff, settings.contextLines, settings.enclosingContext) { path ->
+                        val file = Paths.get(scope.root).resolve(path).normalize().toFile()
+                        if (file.isFile) file.readText(StandardCharsets.UTF_8) else null
+                    }
                     val review = ReviewEngine.review(
                         ChatClient { model, messages -> llm.chat(model, messages) },
                         input,
@@ -453,6 +461,11 @@ class ReviewSessionService(private val project: Project) {
                             complexModel = model,
                             maxChunkChars = ReviewSettingsState.DEFAULT_MAX_CHUNK_CHARS,
                             failOnChunkError = true,
+                            minConfidence = settings.minConfidence,
+                            fileContext = { files -> DiffFilter.maskSecrets(FileContext.format(fileContext, files, 15_000)) },
+                            verificationMinScore = settings.verificationMinScore.takeIf { settings.verificationEnabled },
+                            synthesizeSummary = true,
+                            onVerificationError = { e -> log.warn("Yerel inceleme: bulgu doğrulaması yapılamadı (${e.safeMessage()}).") },
                             onProgress = { step, fraction ->
                                 val overall = (index + fraction) / snapshots.size
                                 val text = if (snapshots.size == 1) step else "$repoLabel (${index + 1}/${snapshots.size}) · $step"
@@ -466,10 +479,14 @@ class ReviewSessionService(private val project: Project) {
                 }
                 val review = if (reviews.size == 1) reviews.single() else ReviewMerger.merge(reviews).copy(
                     instructionSources = reviews.mapNotNull { it.instructionSources }.distinct().joinToString(" / ").ifEmpty { null },
+                    suppressedFindings = reviews.flatMap { it.suppressedFindings },
+                    verification = reviews.mapNotNull { it.verification }.takeIf { it.isNotEmpty() }?.let { list ->
+                        VerificationSummary(list.sumOf { it.checked }, list.sumOf { it.suppressed }, list.sumOf { it.dropped }, list.first().minScore)
+                    },
                 )
                 val title = if (snapshots.size == 1) snapshots.single().second.title
                 else "Yerel değişiklikler · ${snapshots.size} depo"
-                session = ReviewSession(title, review, null, sessionRoot)
+                session = withLowConfidence(ReviewSession(title, review, null, sessionRoot))
             }
 
             override fun onSuccess() {
@@ -511,16 +528,30 @@ class ReviewSessionService(private val project: Project) {
         return roots.getOrNull(selected)
     }
 
+    /**
+     * Doğrulamada eşiğin altında kalan bulguları panelde gösterir: bulgu listesine eklenir, varsayılan olarak yayından
+     * hariç tutulur ("Düşük güven" etiketiyle). Kullanıcı isterse yayına dahil edebilir.
+     */
+    private fun withLowConfidence(session: ReviewSession): ReviewSession {
+        val suppressed = session.review.suppressedFindings
+        if (suppressed.isEmpty()) return session
+        return session.copy(
+            review = session.review.copy(findings = session.review.findings + suppressed, suppressedFindings = emptyList()),
+            excluded = session.excluded + suppressed,
+        )
+    }
+
     /** Çok depolu incelemede bulgu yollarını ortak oturum köküne göre tekil ve gezilebilir hale getirir. */
     private fun qualifyFindingPaths(review: ReviewResult, repositoryRoot: String, sessionRoot: String): ReviewResult {
         val repository = Paths.get(repositoryRoot).toAbsolutePath().normalize()
         val session = Paths.get(sessionRoot).toAbsolutePath().normalize()
-        return review.copy(findings = review.findings.map { finding ->
+        fun qualify(finding: ReviewFinding): ReviewFinding {
             val raw = finding.file.replace(DiffLocations.PATH_PREFIX, "")
             val absolute = Paths.get(raw).let { if (it.isAbsolute) it else repository.resolve(it) }.normalize()
             val display = relativeToOrNull(session, absolute)?.toString() ?: absolute.toString()
-            finding.copy(file = display.replace('\\', '/'))
-        })
+            return finding.copy(file = display.replace('\\', '/'))
+        }
+        return review.copy(findings = review.findings.map(::qualify), suppressedFindings = review.suppressedFindings.map(::qualify))
     }
 
     private fun relativeToOrNull(base: Path, child: Path): Path? =

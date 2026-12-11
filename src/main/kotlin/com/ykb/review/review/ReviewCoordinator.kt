@@ -3,6 +3,8 @@ package com.ykb.review.review
 import com.intellij.openapi.diagnostic.Logger
 import com.ykb.review.ai.ChatClient
 import com.ykb.review.ai.DiffFilter
+import com.ykb.review.ai.FileContext
+import com.ykb.review.ai.IncrementalScope
 import com.ykb.review.ai.LLMClient
 import com.ykb.review.ai.ReviewContext
 import com.ykb.review.ai.ReviewEngine
@@ -16,7 +18,9 @@ import com.ykb.review.config.ConfigValidation
 import com.ykb.review.config.InstructionResolver
 import com.ykb.review.config.ReviewSettingsState
 import com.ykb.review.util.Cancellation
+import com.ykb.review.util.rethrowIfControlFlow
 import com.ykb.review.util.safeMessage
+import java.nio.charset.StandardCharsets
 
 data class ReviewOutcome(
     val review: ReviewResult,
@@ -63,6 +67,8 @@ class ReviewCoordinator(private val settings: ReviewSettingsState = ReviewSettin
         ref: PullRequestRef,
         pullRequest: PullRequest?,
         publish: Boolean,
+        /** Önceki AI incelemesi olsa da PR'ın tamamını incele. */
+        fullReview: Boolean = false,
         onProgress: ((String, Double) -> Unit)? = null,
     ): ReviewOutcome {
         Cancellation.check()
@@ -77,33 +83,62 @@ class ReviewCoordinator(private val settings: ReviewSettingsState = ReviewSettin
 
         Cancellation.check()
         onProgress?.invoke("Bitbucket'tan diff çekiliyor...", 0.04)
-        val diff = bitbucket.getPullRequestDiff(ref)
-        if (diff.isBlank()) throw IllegalStateException("Pull request diff içeriği boş.")
+        val fullDiff = bitbucket.getPullRequestDiff(ref)
+        if (fullDiff.isBlank()) throw IllegalStateException("Pull request diff içeriği boş.")
+
+        val scope = if (settings.incrementalReview && !fullReview) incrementalScope(bitbucket, ref, fullDiff, commitHash) else null
+        val diff = scope?.diff ?: fullDiff
 
         val instructions = InstructionResolver(settings).forPullRequest(ref)
-        val reviewInput = DiffFilter.maskSecrets(diff)
-
-        val review = ReviewEngine.review(
-            ChatClient { model, messages -> llm.chat(model, messages) },
-            reviewInput,
-            ReviewContext(
-                title = pr.title,
-                description = pr.description,
-                sourceBranch = pr.sourceBranch,
-                targetBranch = pr.destinationBranch,
-                extraInstructions = instructions.text,
-            ),
-            ReviewEngineOptions(
-                fastModel = model,
-                complexModel = model,
-                maxChunkChars = ReviewSettingsState.DEFAULT_MAX_CHUNK_CHARS,
-                failOnChunkError = false,
-                onChunkError = { e, index, total ->
-                    log.warn("PR #${ref.pullRequestId}: AI review parçası ${index + 1}/$total başarısız: ${e.safeMessage()}")
-                },
-                onProgress = onProgress,
-            ),
-        ).copy(instructionSources = instructions.summary)
+        val reviewed = if (scope != null && scope.diff.isBlank()) {
+            ReviewResult(
+                summary = "Son AI incelemesinden (${scope.baseCommit.take(7)}) bu yana PR'ın kendi kodunda incelenecek yeni bir değişiklik yok; yeni commit'ler yalnızca hedef daldan birleştirme veya PR diff'ine yansımayan değişiklikler içeriyor.",
+                riskLevel = "low",
+                finalComment = "Önceki inceleme geçerliliğini koruyor.",
+            )
+        } else {
+            onProgress?.invoke("Değişikliklerin çevresindeki kod okunuyor...", 0.06)
+            val fileContext = FileContext.collect(diff, settings.contextLines, settings.enclosingContext) { path ->
+                Cancellation.check()
+                bitbucket.getRawFile(ref.projectKey, ref.repositorySlug, path, commitHash)?.toString(StandardCharsets.UTF_8)
+            }
+            Cancellation.check()
+            ReviewEngine.review(
+                ChatClient { model, messages -> llm.chat(model, messages) },
+                DiffFilter.maskSecrets(diff),
+                ReviewContext(
+                    title = pr.title,
+                    description = pr.description,
+                    sourceBranch = pr.sourceBranch,
+                    targetBranch = pr.destinationBranch,
+                    extraInstructions = instructions.text,
+                ),
+                ReviewEngineOptions(
+                    fastModel = model,
+                    complexModel = model,
+                    maxChunkChars = ReviewSettingsState.DEFAULT_MAX_CHUNK_CHARS,
+                    failOnChunkError = false,
+                    minConfidence = settings.minConfidence,
+                    fileContext = { files -> DiffFilter.maskSecrets(FileContext.format(fileContext, files, ReviewSettingsState.DEFAULT_MAX_CHUNK_CHARS / 4)) },
+                    verificationMinScore = settings.verificationMinScore.takeIf { settings.verificationEnabled },
+                    synthesizeSummary = true,
+                    onVerificationError = { e ->
+                        log.warn("PR #${ref.pullRequestId}: bulgu doğrulaması yapılamadı, bulgular doğrulanmadan kullanılıyor (${e.safeMessage()}).")
+                    },
+                    onChunkError = { e, index, total ->
+                        log.warn("PR #${ref.pullRequestId}: AI review parçası ${index + 1}/$total başarısız: ${e.safeMessage()}")
+                    },
+                    onProgress = onProgress,
+                ),
+            )
+        }
+        val review = reviewed.copy(
+            instructionSources = instructions.summary,
+            incremental = scope?.let { IncrementalScope(it.baseCommit, commitHash) },
+        )
+        review.verification?.let { v ->
+            log.info("PR #${ref.pullRequestId}: ${v.checked} bulgu doğrulandı; ${v.dropped} bulgu diff ile çeliştiği için atıldı, ${v.suppressed} bulgu düşük puan (< ${v.minScore}) nedeniyle yayımlanmayacak.")
+        }
         Cancellation.check()
 
         val outcome = ReviewOutcome(review, pr, diff, commitHash, published = false, skippedDuplicate = false)
@@ -153,6 +188,39 @@ class ReviewCoordinator(private val settings: ReviewSettingsState = ReviewSettin
         }
         log.info("PR #${ref.pullRequestId}: ${publication.inlineComments} satır yorumu ve 1 genel yorum yayımlandı.")
         return outcome.copy(published = true, publication = publication)
+    }
+
+    private data class Scope(val baseCommit: String, val diff: String)
+
+    /**
+     * PR diff'inin, bu commit dışındaki önceki AI incelemesinden bu yana değişen kısmı; tam inceleme gerekiyorsa null
+     * (önceki inceleme yok, commit artık yok, aralık kısaltılmış).
+     */
+    private fun incrementalScope(bitbucket: BitbucketClient, ref: PullRequestRef, fullDiff: String, commitHash: String): Scope? {
+        val comments = try {
+            bitbucket.listComments(ref)
+        } catch (e: Throwable) {
+            e.rethrowIfControlFlow()
+            log.warn("PR #${ref.pullRequestId}: önceki incelemeler okunamadı, tam inceleme yapılıyor (${e.safeMessage()}).")
+            return null
+        }
+        val baseCommit = Incremental.previousReviewedCommit(comments, ref.pullRequestId, commitHash) ?: return null
+        return try {
+            val changes = Incremental.rangeChangesFromServerDiff(
+                bitbucket.getCommitRangeDiff(ref.projectKey, ref.repositorySlug, baseCommit, commitHash),
+            )
+            if (changes == null) {
+                log.info("PR #${ref.pullRequestId}: ${baseCommit.take(7)} sonrası değişiklikler çok büyük; tam inceleme yapılıyor.")
+                return null
+            }
+            val filtered = Incremental.filterDiffToChanges(fullDiff, changes)
+            log.info("PR #${ref.pullRequestId}: artımlı inceleme ${baseCommit.take(7)} → ${commitHash.take(7)} (${filtered.files.size} dosya).")
+            Scope(baseCommit, filtered.diff)
+        } catch (e: Throwable) {
+            e.rethrowIfControlFlow()
+            log.info("PR #${ref.pullRequestId}: önceki incelenen commit (${baseCommit.take(7)}) ile karşılaştırılamadı, tam inceleme yapılıyor (${e.safeMessage()}).")
+            null
+        }
     }
 
     private fun reviewKey(ref: PullRequestRef, commitHash: String): String =

@@ -545,6 +545,8 @@ class ReviewPanel(private val project: Project, parentDisposable: Disposable) : 
                 else -> "Henüz gönderilmedi"
             })
             current.review.modelUsed?.let { add(it) }
+            current.review.incremental?.let { add("Artımlı: ${it.baseCommit.take(7)} → ${it.headCommit.take(7)}") }
+            current.review.findings.count { it.lowConfidence }.takeIf { it > 0 }?.let { add("$it düşük güvenli bulgu yayın dışı") }
             add(FindingsPresenter.relativeTime(current.createdAt))
         }.joinToString("  ·  ")
         openDiffLink.isVisible = outcome != null
@@ -564,6 +566,18 @@ class ReviewPanel(private val project: Project, parentDisposable: Disposable) : 
             if (count > 0) "$dot <a href='sev:$severity'>$count ${FindingsPresenter.severityLabel(severity).lowercase()}</a>"
             else "$dot <span style='color:$muted;'>0 ${FindingsPresenter.severityLabel(severity).lowercase()}</span>"
         }
+        val scope = review.incremental?.let {
+            "<div style='margin-top:8px; padding:4px; background-color:${SeverityStyle.hex(SeverityStyle.CODE_BACKGROUND)};'>" +
+                "<b>Artımlı inceleme:</b> yalnızca son AI incelemesinden (<code>${FindingsPresenter.escape(it.baseCommit.take(7))}</code>) bu yana değişen kısımlar incelendi " +
+                "(<code>${FindingsPresenter.escape(it.headCommit.take(7))}</code>).</div>"
+        }.orEmpty()
+        val verification = review.verification?.let { v ->
+            val removed = listOfNotNull(
+                v.dropped.takeIf { it > 0 }?.let { "$it bulgu diff ile çeliştiği için atıldı" },
+                v.suppressed.takeIf { it > 0 }?.let { "$it bulgu ${v.minScore} puanın altında kaldı ve yayın dışı bırakıldı" },
+            ).joinToString(", ")
+            "<div style='color:$muted; margin-top:4px;'>${v.checked} bulgu ikinci bir model çağrısıyla doğrulandı${if (removed.isNotEmpty()) "; $removed" else ""}.</div>"
+        }.orEmpty()
         val tests = if (review.testSuggestions.isEmpty()) "" else
             "<p style='margin-top:12px; margin-bottom:2px;'><b>Test önerileri</b></p>" +
                 review.testSuggestions.joinToString("") { "<div>☐ ${FindingsPresenter.textToHtml(it, codeStyle)}</div>" }
@@ -573,6 +587,8 @@ class ReviewPanel(private val project: Project, parentDisposable: Disposable) : 
             <div style='margin-top:6px;'><b>${FindingsPresenter.escape(current.title)}</b></div>
             <div style='color:$muted;'>${review.modelUsed?.let { "Model: ${FindingsPresenter.escape(it)}" } ?: ""}</div>
             <div style='color:$muted;'>${review.instructionSources?.let { "Talimatlar: ${FindingsPresenter.escape(it)}" } ?: ""}</div>
+            $scope
+            $verification
             <div style='margin-top:8px;'>$counts</div>
             <p style='margin-top:12px; margin-bottom:2px;'><b>Özet</b></p>
             <div>${FindingsPresenter.textToHtml(review.summary, codeStyle)}</div>

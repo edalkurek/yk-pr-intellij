@@ -72,6 +72,9 @@ object ReviewParser {
             type = enumValue(obj.get("type"), ReviewConstants.FINDING_TYPES, "findings[$index].type"),
             message = requiredString(obj.get("message"), "findings[$index].message"),
             suggestion = requiredString(obj.get("suggestion"), "findings[$index].suggestion"),
+            // İsteğe bağlı ve yalnızca bilgi amaçlı: bilinmeyen bir değer geçerli bulguyu düşürmemeli.
+            confidence = obj.get("confidence")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                ?.asString?.takeIf { it in ReviewConstants.RISK_LEVELS },
         )
     }
 

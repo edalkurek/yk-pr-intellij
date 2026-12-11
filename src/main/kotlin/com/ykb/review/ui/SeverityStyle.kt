@@ -30,6 +30,13 @@ object SeverityStyle {
 
     fun label(severity: String): String = FindingsPresenter.severityLabel(severity)
 
+    /** Doğrulama puanı rengi: 7+ yeşil, 4–6 sarı, altı kırmızı (VS Code sonuç paneliyle aynı eşikler). */
+    fun scoreColor(score: Int): Color = when {
+        score >= 7 -> LOW
+        score >= 4 -> MEDIUM
+        else -> HIGH
+    }
+
     /** Ağaç / liste için küçük renkli nokta. */
     fun dot(severity: String): Icon = DotIcon(color(severity))
 

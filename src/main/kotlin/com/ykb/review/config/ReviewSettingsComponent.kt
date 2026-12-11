@@ -65,6 +65,25 @@ class ReviewSettingsComponent {
 
     val extraInstructionsArea = JBTextArea(4, 40)
 
+    // İnceleme kalitesi (VS Code review.* ayarlarıyla aynı)
+    val minConfidenceCombo = ComboBox(arrayOf("low", "medium", "high")).apply {
+        renderer = object : BasicComboBoxRenderer() {
+            override fun getListCellRendererComponent(list: JList<*>?, value: Any?, index: Int, isSelected: Boolean, cellHasFocus: Boolean): Component {
+                val text = when (value) {
+                    "low" -> "Düşük — tahmine dayalı bulgular dahil hepsi"
+                    "high" -> "Yüksek — yalnızca diff'te doğrudan kanıtlananlar"
+                    else -> "Orta — tahmine dayalı bulguları ele"
+                }
+                return super.getListCellRendererComponent(list, text, index, isSelected, cellHasFocus)
+            }
+        }
+    }
+    val contextLinesSpinner = JSpinner(SpinnerNumberModel(20, 0, 200, 5))
+    val enclosingContextCheck = JBCheckBox("Değişikliği içeren fonksiyon/metodun tamamını bağlam olarak gönder (en fazla 150 satır)")
+    val verificationEnabledCheck = JBCheckBox("Bulguları ikinci bir model çağrısıyla doğrula (0–10 puan)")
+    val verificationMinScoreSpinner = JSpinner(SpinnerNumberModel(5, 0, 10, 1))
+    val incrementalReviewCheck = JBCheckBox("Artımlı inceleme: PR daha önce incelendiyse yalnızca sonraki değişiklikleri incele")
+
     // Arayüz tercihleri
     val publicationModeCombo = ComboBox(
         arrayOf(ReviewSettingsState.PUBLICATION_ASK, ReviewSettingsState.PUBLICATION_IDE, ReviewSettingsState.PUBLICATION_PUBLISH),
@@ -89,7 +108,7 @@ class ReviewSettingsComponent {
     val repoInstructionsTable = JBTable(repoInstructionsModel)
 
     val sharedRulesRepoField = JBTextField().apply { emptyText.text = "PROJE/repo-slug veya Bitbucket repo adresi" }
-    val sharedRulesBranchField = JBTextField()
+    val sharedRulesBranchField = JBTextField().apply { emptyText.text = "varsayılan dal" }
     private val testSharedRulesBtn = JButton("Test Et / Yenile")
     private val sharedRulesTestResult = JBLabel()
 
@@ -115,6 +134,8 @@ class ReviewSettingsComponent {
         modelCombo.addActionListener { updateModelButtons() }
         testSharedRulesBtn.addActionListener { testSharedRules() }
         clearCredentialsBtn.addActionListener { clearCredentials() }
+        verificationEnabledCheck.addActionListener { verificationMinScoreSpinner.isEnabled = verificationEnabledCheck.isSelected }
+        contextLinesSpinner.addChangeListener { enclosingContextCheck.isEnabled = (contextLinesSpinner.value as Number).toInt() > 0 }
 
         val repoTablePanel = ToolbarDecorator.createDecorator(repoInstructionsTable)
             .setAddAction {
@@ -183,10 +204,21 @@ class ReviewSettingsComponent {
             .addLabeledComponent("Genel özel inceleme kuralları:", JBScrollPane(extraInstructionsArea), 1, true)
 
             .addSeparator()
+            .addComponent(JBLabel("<html><b>İnceleme Kalitesi</b></html>"))
+            .addLabeledComponent("En düşük model güveni:", minConfidenceCombo, 1, false)
+            .addLabeledComponent("Bağlam satırı:", row(contextLinesSpinner, JBLabel("satır (değişikliğin üstü ve altı; 0 = kapalı)")), 1, false)
+            .addComponent(enclosingContextCheck)
+            .addComponent(verificationEnabledCheck)
+            .addLabeledComponent("Yayın için en düşük doğrulama puanı:", verificationMinScoreSpinner, 1, false)
+            .addComponentToRightColumn(comment("0 puan alanlar atılır; eşiğin altındakiler panelde \"düşük güven\" olarak yayın dışı görünür."))
+            .addComponent(incrementalReviewCheck)
+            .addComponentToRightColumn(comment("Önceki incelenen commit bulunamazsa (ör. force push) tam inceleme yapılır."))
+
+            .addSeparator()
             .addComponent(JBLabel("<html><b>Ortak Talimat Reposu</b></html>"))
             .addLabeledComponent("Repo:", sharedRulesRepoField, 1, false)
             .addLabeledComponent("Dal:", sharedRulesBranchField, 1, false)
-            .addComponentToRightColumn(comment("Ekip talimatları Bitbucket'ta tutulur: general.md, projects/PROJE.md, repos/PROJE/slug.md. Ayrıntılar README'de."))
+            .addComponentToRightColumn(comment("Düzen: general.md, projects/PROJE/general.md, projects/PROJE/repos/repo.md. Dal boşsa varsayılan dal."))
             .addComponent(row(testSharedRulesBtn, sharedRulesTestResult))
 
             .addSeparator()
@@ -197,6 +229,8 @@ class ReviewSettingsComponent {
 
     /** Ayarlar yüklendikten sonra (reset) bağımlı görünümleri eşitler. */
     fun syncDependentState() {
+        verificationMinScoreSpinner.isEnabled = verificationEnabledCheck.isSelected
+        enclosingContextCheck.isEnabled = (contextLinesSpinner.value as Number).toInt() > 0
         bitbucketTestResult.text = ""
         bitbucketTestResult.icon = null
         modelTestResult.text = ""
@@ -236,6 +270,8 @@ class ReviewSettingsComponent {
 
     val model: String get() = (modelCombo.editor.item ?: modelCombo.selectedItem)?.toString()?.trim().orEmpty()
     val interval: Int get() = (autoReviewIntervalSpinner.value as Number).toInt()
+    val contextLines: Int get() = (contextLinesSpinner.value as Number).toInt()
+    val verificationMinScore: Int get() = (verificationMinScoreSpinner.value as Number).toInt()
     val typedBitbucketToken: String get() = String(bitbucketTokenField.password).trim()
     val typedApiKey: String get() = String(aiApiKeyField.password).trim()
 
@@ -356,12 +392,12 @@ class ReviewSettingsComponent {
             return
         }
         withProgress("Ortak talimat reposu okunuyor…") {
-            bitbucketClient().getRawFile(repo.projectKey, repo.slug, "general.md", repo.branch, 256 * 1024)
+            bitbucketClient().getRawFile(repo.projectKey, repo.slug, "general.md", repo.ref, 256 * 1024)
         }
             .onSuccess { general ->
                 SharedInstructions.instance.invalidate()
                 if (general == null) {
-                    showResult(sharedRulesTestResult, false, "general.md bulunamadı (${repo.projectKey}/${repo.slug}@${repo.branch}). Repo, dal ve okuma yetkisini kontrol edin.")
+                    showResult(sharedRulesTestResult, false, "general.md bulunamadı (${repo.projectKey}/${repo.slug}@${repo.branchLabel}). Repo, dal ve okuma yetkisini kontrol edin.")
                 } else {
                     showResult(sharedRulesTestResult, true, "Bağlantı başarılı · general.md ${general.size} bayt · önbellek yenilendi")
                 }

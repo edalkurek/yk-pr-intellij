@@ -4,6 +4,8 @@ Bu proje, VS Code üzerinde geliştirilen Bitbucket AI PR Review eklentisinin In
 
 ---
 
+> **Güncel durum (1.9.0):** Eklenti tek modelle çalışır (1.5.0'dan beri); hızlı ve güçlü model aynı olduğu için Smart Model Router devre dışıdır. İnceleme davranışı VS Code eklentisiyle aynıdır: model güveni, kod bağlamı, bulgu doğrulama ve artımlı inceleme (bkz. README).
+
 ## 🧠 Model Stratejisi: "Tiered AI Engine" (Karmaşık İşler İçin Güçlü Modeller)
 
 Kullanıcının *"karmaşık işler için daha güçlü modeller kullan"* direktifi doğrultusunda çok katmanlı bir AI orkestrasyon motoru tasarlanmıştır:

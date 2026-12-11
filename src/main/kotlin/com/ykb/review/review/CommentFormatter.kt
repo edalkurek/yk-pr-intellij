@@ -7,6 +7,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.Locale
 
 /** VS Code commentFormatter.ts karşılığı (aynı başlıklar, etiketler ve marker biçimi). */
 object CommentFormatter {
@@ -21,6 +22,8 @@ object CommentFormatter {
         "test" to "Test",
         "architecture" to "Mimari",
     )
+
+    private val TURKISH = Locale.forLanguageTag("tr-TR")
 
     private fun risk(level: String) = RISK_LABELS[level] ?: level
     private fun icon(level: String) = RISK_ICONS[level] ?: ""
@@ -57,24 +60,31 @@ object CommentFormatter {
     private fun inlineCode(value: String): String = "`" + compactText(value, 120).replace("`", "\\`") + "`"
 
     private fun formatFinding(f: ReviewFinding): String =
-        "- **${risk(f.severity)} · ${f.type} · ${inlineCode(f.file)}:** ${compactText(f.message, 240)} Öneri: ${compactText(f.suggestion, 200)}"
+        "- **${risk(f.severity)} · ${FINDING_LABELS[f.type] ?: f.type} · ${inlineCode(f.file)}:** ${compactText(f.message, 240)} Öneri: ${compactText(f.suggestion, 200)}"
 
+    /** Satır yorumu: inceleyenin satır yorumu gibi kısa (VS Code formatInlineComment ile aynı). */
     fun formatInlineComment(f: ReviewFinding): String =
-        "### ${icon(f.severity)} ${FINDING_LABELS[f.type] ?: f.type} · ${risk(f.severity)} önem\n\n" +
-            "**🔎 Sorun**\n\n${f.message}\n\n" +
-            "**💡 Düzeltme önerisi**\n\n${f.suggestion}"
+        "${icon(f.severity)} **${FINDING_LABELS[f.type] ?: f.type} · ${risk(f.severity)} önem**\n\n" +
+            "${f.message}\n\n" +
+            "💡 **Öneri:** ${f.suggestion}"
 
     fun newIdentitySet(): MutableSet<ReviewFinding> = Collections.newSetFromMap(IdentityHashMap())
 
+    private fun inlineSummary(findings: List<ReviewFinding>): String {
+        val counts = listOf("high", "medium", "low")
+            .map { severity -> risk(severity) to findings.count { it.severity == severity } }
+            .filter { (_, count) -> count > 0 }
+            .joinToString(", ") { (label, count) -> "$count ${label.lowercase(TURKISH)}" }
+        return "- ${findings.size} bulgu ilgili satırlara yorum olarak eklendi ($counts)."
+    }
+
     fun formatReviewComment(review: ReviewResult, inlineFindings: Set<ReviewFinding> = emptySet()): String {
+        // Satır yorumları ayrıntıyı zaten taşır; burada yalnızca satıra bağlanamayan bulgular listelenir.
+        val inline = review.findings.filter { inlineFindings.contains(it) }
+        val general = review.findings.filter { !inlineFindings.contains(it) }
         val findings = if (review.findings.isNotEmpty()) {
-            review.findings.map { f ->
-                if (inlineFindings.contains(f)) {
-                    "- **${risk(f.severity)} · ${f.type} · ${inlineCode(f.file)}:${f.line} (${if (f.side == "old") "eski" else "yeni"}):** Sorun ve düzeltme önerisi satır içi yorumda."
-                } else {
-                    formatFinding(f)
-                }
-            }.distinct().joinToString("\n")
+            (listOfNotNull(inline.takeIf { it.isNotEmpty() }?.let { inlineSummary(it) }) + general.map { formatFinding(it) }.distinct())
+                .joinToString("\n")
         } else {
             "- Ciddi veya doğrudan aksiyon gerektiren bir bulgu tespit edilmedi."
         }
@@ -83,10 +93,13 @@ object CommentFormatter {
         } else {
             "- Ek bir test önerisi bulunmuyor."
         }
+        val scope = review.incremental?.let {
+            "\n**Kapsam:** Son AI incelemesinden bu yana değişen kısımlar (`${it.baseCommit.take(7)}` → `${it.headCommit.take(7)}`); önceki yorumlar geçerliliğini koruyor.\n"
+        }.orEmpty()
         return """## 🤖 AI PR Review
 
 **Risk seviyesi:** ${icon(review.riskLevel)} ${risk(review.riskLevel)}
-
+$scope
 ### PR özeti
 ${compactText(review.summary, ReviewConstants.PR_SUMMARY_LIMIT)}
 

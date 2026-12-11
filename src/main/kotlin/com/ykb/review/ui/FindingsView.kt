@@ -430,15 +430,23 @@ class FindingsView(private val actions: Actions) : JPanel(BorderLayout()), Occur
                     add("<a href='copy'>Markdown kopyala</a>")
                     if (actions.canExclude()) add(if (excluded) "<a href='exclude'>Yayına dahil et</a>" else "<a href='exclude'>Yayından hariç tut</a>")
                 }.joinToString(" &nbsp;·&nbsp; ")
-                val excludedNote = if (excluded) {
-                    "<div style='color:$muted; margin-top:4px;'><i>Bu bulgu Bitbucket'a gönderilmeyecek.</i></div>"
-                } else {
-                    ""
+                val excludedNote = when {
+                    excluded && f.lowConfidence ->
+                        "<div style='color:$muted; margin-top:4px;'><i>Doğrulama puanı eşiğin altında kaldığı için yayından hariç tutuldu. Haklı olduğunu düşünüyorsanız yayına dahil edebilirsiniz.</i></div>"
+                    excluded -> "<div style='color:$muted; margin-top:4px;'><i>Bu bulgu Bitbucket'a gönderilmeyecek.</i></div>"
+                    else -> ""
                 }
+                val verification = f.score?.let { score ->
+                    val color = SeverityStyle.hex(SeverityStyle.scoreColor(score))
+                    val reason = f.verificationNote?.let { " — ${FindingsPresenter.escape(it)}" }.orEmpty()
+                    "<div style='margin-top:4px;'><span style='color:$color; font-weight:bold;'>Doğrulama $score/10</span><span style='color:$muted;'>$reason</span></div>"
+                }.orEmpty()
+                val confidence = f.confidence?.let { "<span style='color:$muted;'> &nbsp;·&nbsp; Model güveni: ${FindingsPresenter.severityLabel(it)}</span>" }.orEmpty()
                 """
                 <div><span style='color:${SeverityStyle.hex(SeverityStyle.color(f.severity))}; font-weight:bold;'>● ${FindingsPresenter.severityLabel(f.severity)}</span>
-                &nbsp;&nbsp;<b>${FindingsPresenter.typeLabel(f.type)}</b></div>
+                &nbsp;&nbsp;<b>${FindingsPresenter.typeLabel(f.type)}</b>$confidence</div>
                 <div style='color:$muted; margin-top:2px;'>${FindingsPresenter.escape(FindingsPresenter.location(f))}</div>
+                $verification
                 $excludedNote
                 ${snippetHtml(f, muted)}
                 <p style='margin-top:10px; margin-bottom:2px;'><b>Sorun</b></p>
@@ -541,7 +549,12 @@ class FindingsView(private val actions: Actions) : JPanel(BorderLayout()), Occur
                     }
                     val where = if (groupBy == GroupBy.FILE) f.line?.let { ":$it" } else FindingsPresenter.normalizePath(f.file).substringAfterLast('/') + (f.line?.let { ":$it" } ?: "")
                     where?.let { append("  $it", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
-                    toolTipText = "<html><body style='width:420px'>${FindingsPresenter.escape(f.message)}</body></html>"
+                    f.score?.let { score ->
+                        append("  $score/10", SimpleTextAttributes(SimpleTextAttributes.STYLE_SMALLER, SeverityStyle.scoreColor(score)))
+                    }
+                    if (f.lowConfidence) append("  düşük güven", SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES)
+                    val note = f.verificationNote?.let { "<br><i>Doğrulama (${f.score}/10): ${FindingsPresenter.escape(it)}</i>" }.orEmpty()
+                    toolTipText = "<html><body style='width:420px'>${FindingsPresenter.escape(f.message)}$note</body></html>"
                 }
             }
         }

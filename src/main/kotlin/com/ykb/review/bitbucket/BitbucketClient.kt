@@ -147,9 +147,11 @@ class BitbucketClient(
      * Dosyanın belirli commit'teki ham içeriği. Dosya o commit'te yoksa null.
      * @throws FileTooLargeException içerik [maxBytes] sınırını aşarsa
      */
+    /** [commit] boşsa reponun varsayılan dalı okunur (Bitbucket `at` verilmezse varsayılan dalı sunar). */
     fun getRawFile(projectKey: String, repositorySlug: String, path: String, commit: String, maxBytes: Int = MAX_RAW_BYTES): ByteArray? {
         val encodedPath = path.split('/').filter { it.isNotEmpty() }.joinToString("/") { encode(it) }
-        val url = "$apiBaseUrl/projects/${encode(projectKey)}/repos/${encode(repositorySlug)}/raw/$encodedPath?at=${encode(commit)}"
+        val at = commit.trim().takeIf { it.isNotEmpty() }?.let { "?at=${encode(it)}" }.orEmpty()
+        val url = "$apiBaseUrl/projects/${encode(projectKey)}/repos/${encode(repositorySlug)}/raw/$encodedPath$at"
         return try {
             exchange(url, "*/*", null) { response ->
                 val stream = response.body?.byteStream() ?: return@exchange ByteArray(0)
@@ -205,6 +207,15 @@ class BitbucketClient(
     fun deleteComment(ref: PullRequestRef, comment: PullRequestComment) {
         send("${pullRequestUrl(ref)}/comments/${comment.id}?version=${comment.version}", method = "DELETE")
     }
+
+    /**
+     * İki commit arasındaki JSON diff (`since` → `until`), bağlam satırları olmadan. Önceki AI incelemesinden bu yana
+     * değişenleri bulmak için kullanılır; commit artık yoksa (ör. force push) [BitbucketHttpException] fırlatır.
+     */
+    fun getCommitRangeDiff(projectKey: String, repositorySlug: String, since: String, until: String): JsonObject =
+        JsonParser.parseString(
+            send("$apiBaseUrl/projects/${encode(projectKey)}/repos/${encode(repositorySlug)}/commits/${encode(until)}/diff?since=${encode(since)}&contextLines=0&withComments=false"),
+        ).obj()
 
     /** Bitbucket arayüzünün satır yorumlarında kullandığı etkin diff commit'leri; alınamazsa null. */
     fun getEffectiveDiffHashes(ref: PullRequestRef): DiffHashes? {

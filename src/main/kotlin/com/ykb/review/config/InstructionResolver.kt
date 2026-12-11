@@ -1,17 +1,25 @@
 package com.ykb.review.config
 
+import com.intellij.openapi.diagnostic.Logger
 import com.ykb.review.bitbucket.PullRequestRef
 import java.net.URI
 
 /** Modele gidecek talimat metni ve hangi kaynaklardan geldiği. */
-data class ResolvedInstructions(val text: String, val sources: List<String>) {
-    /** İnceleme sonucunda gösterilecek kısa özet (örn. "Ortak genel + Ortak repo (PAY/api) + IDE genel"). */
+data class ResolvedInstructions(
+    val text: String,
+    val sources: List<String>,
+    /** Toplam uzunluk sınırı aşıldı; en genel katmanlar çıkarıldı. */
+    val truncated: Boolean = false,
+    /** Okunamayan ortak dosyalar (ağ, yetki); inceleme bunlar olmadan sürer. */
+    val failed: List<String> = emptyList(),
+) {
+    /** İnceleme sonucunda gösterilecek kısa özet (örn. "general.md + projects/PAY.md + IDE genel"). */
     val summary: String? get() = sources.takeIf { it.isNotEmpty() }?.joinToString(" + ")
 }
 
 /**
- * Ortak talimat reposu ([SharedInstructions]) ile IDE ayarlarındaki talimatları birleştirir.
- * Sıra genelden özele: ortak genel → ortak proje → ortak repo → IDE genel → IDE repo.
+ * Ortak talimat reposu ([SharedInstructions]) ile IDE ayarlarındaki talimatları VS Code eklentisiyle aynı biçimde birleştirir.
+ * Sıra genelden özele (çelişkide sonraki geçerli): ortak genel → ortak proje → ortak repo → IDE genel → IDE repo.
  */
 class InstructionResolver(
     private val settings: ReviewSettingsState = ReviewSettingsState.instance,
@@ -29,24 +37,43 @@ class InstructionResolver(
 
     private fun resolve(projectKey: String?, slug: String?, ideRepoInstruction: String?): ResolvedInstructions {
         val layers = mutableListOf<InstructionLayer>()
+        val failed = mutableListOf<String>()
         SharedRulesRepo.parse(settings.sharedRulesRepo, settings.sharedRulesBranch)?.let { repo ->
-            layers += shared.layers(repo, projectKey, slug)
+            val result = shared.layers(repo, projectKey, slug)
+            layers += result.layers
+            failed += result.failed
         }
-        settings.extraInstructions.trim().takeIf { it.isNotEmpty() }?.let { layers += InstructionLayer("IDE genel", it) }
-        ideRepoInstruction?.trim()?.takeIf { it.isNotEmpty() }?.let { layers += InstructionLayer("IDE repo", it) }
-        return merge(layers, settings.effectiveInstructions(ideRepoInstruction))
+        settings.extraInstructions.trim().takeIf { it.isNotEmpty() }
+            ?.let { layers += InstructionLayer("Kişisel ayarlar · Genel", "IDE genel", it) }
+        ideRepoInstruction?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { layers += InstructionLayer("Kişisel ayarlar · Repo", "IDE repo", it) }
+        val resolved = fitToLimit(layers).copy(failed = failed)
+        if (failed.isNotEmpty()) log.warn("Ortak talimat dosyaları okunamadı (${failed.joinToString()}); inceleme bunlar olmadan sürüyor.")
+        if (resolved.truncated) log.warn("Talimatlar $MAX_INSTRUCTION_CHARS karakter sınırını aştı; en genel bölümler çıkarıldı.")
+        return resolved
     }
 
     companion object {
-        /**
-         * Ortak katman yoksa metin eski biçimde ([ReviewSettingsState.effectiveInstructions]) kalır;
-         * böylece ortak repo kullanmayanların prompt'u değişmez.
-         */
-        fun merge(layers: List<InstructionLayer>, ideOnlyText: String): ResolvedInstructions {
-            val sources = layers.map { it.source }
-            if (layers.none { it.source.startsWith("Ortak") }) return ResolvedInstructions(ideOnlyText, sources)
-            val text = layers.joinToString("\n\n") { "${it.header}:\n${it.text}" }
-            return ResolvedInstructions(text, sources)
+        private val log = Logger.getInstance(InstructionResolver::class.java)
+
+        /** Bir istemdeki tüm talimatların üst sınırı; diff bütçesini korur (VS Code MAX_INSTRUCTION_CHARS). */
+        const val MAX_INSTRUCTION_CHARS = 12_000
+
+        /** Önce en genel katmanlar çıkarılır: bir reponun talimatları olmasının nedeni özel olanlardır. */
+        fun fitToLimit(layers: List<InstructionLayer>): ResolvedInstructions {
+            val kept = layers.toMutableList()
+            var truncated = false
+            fun render() = kept.joinToString("\n\n") { it.render() }
+            while (kept.size > 1 && render().length > MAX_INSTRUCTION_CHARS) {
+                kept.removeAt(0)
+                truncated = true
+            }
+            var text = render()
+            if (text.length > MAX_INSTRUCTION_CHARS) {
+                text = text.substring(0, MAX_INSTRUCTION_CHARS - 1) + "…"
+                truncated = true
+            }
+            return ResolvedInstructions(text, kept.map { it.source }, truncated)
         }
 
         /**
