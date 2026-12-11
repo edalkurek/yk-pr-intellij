@@ -17,6 +17,12 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <h3>1.8.1 — IDE sürüm uyumluluğu</h3>
+        <ul>
+            <li><b>Yeni sürümler:</b> Üst sürüm sınırı kaldırıldı; IntelliJ 2026.3 ve sonrasında eklenti artık "uyumsuz" görünmez.</li>
+            <li><b>Eski sürümler:</b> Destek IntelliJ 2023.1'e genişletildi (önceden en az 2023.3 gerekiyordu).</li>
+            <li><b>Ayarlar:</b> "Yetkili Repolarımı Çek" artık tablonun altındaki düz bir buton (eski araç çubuğu API'si yeni sürümlerde kaldırılıyor).</li>
+        </ul>
         <h3>1.8.0 — Model ekleme</h3>
         <ul>
             <li><b>Model listesi:</b> Ayarlardaki "Model Ekle" ile hazır modellere yeni model eklenebilir; eklenen modeller kaydedilir ve listeden seçilebilir. "Modeli Kaldır" sonradan eklenen modeli listeden çıkarır.</li>

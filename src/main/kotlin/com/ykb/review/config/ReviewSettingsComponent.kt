@@ -4,7 +4,6 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.Messages
-import com.intellij.ui.AnActionButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.ToolbarDecorator
 import com.intellij.ui.components.JBCheckBox
@@ -99,6 +98,10 @@ class ReviewSettingsComponent {
     private val bitbucketTestResult = JBLabel()
     private val modelTestResult = JBLabel()
     private val clearCredentialsBtn = JButton("Kayıtlı Kimlik Bilgilerini Sil")
+    private val fetchReposBtn = JButton("Yetkili Repolarımı Çek", AllIcons.Actions.Download).apply {
+        toolTipText = "Bitbucket'ta erişiminiz olan repolardan seçin"
+        addActionListener { fetchRepositories() }
+    }
 
     init {
         extraInstructionsArea.lineWrap = true
@@ -134,17 +137,17 @@ class ReviewSettingsComponent {
                 val row = repoInstructionsTable.selectedRow
                 if (row >= 0) repoInstructionsModel.removeRow(repoInstructionsTable.convertRowIndexToModel(row))
             }
-            .addExtraAction(object : AnActionButton("Yetkili Repolarımı Çek", "Bitbucket'ta erişiminiz olan repolardan seçin", AllIcons.Actions.Download) {
-                override fun actionPerformed(e: com.intellij.openapi.actionSystem.AnActionEvent) = fetchRepositories()
-                override fun getActionUpdateThread() = com.intellij.openapi.actionSystem.ActionUpdateThread.EDT
-            })
             .setPreferredSize(Dimension(JBUI.scale(500), JBUI.scale(160)))
             .createPanel()
 
         val repoSectionPanel = JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             add(JBLabel("<html><b>Repo Bazlı Özel İnceleme Talimatları</b></html>"), BorderLayout.NORTH)
             add(repoTablePanel, BorderLayout.CENTER)
-            add(comment("Bir repo PR'ı veya yerel deposu incelenirken genel kurallara ek olarak kullanılır. Ortak talimat reposundaki kurallar bunlardan önce uygulanır. Çift tıklayarak düzenleyin."), BorderLayout.SOUTH)
+            // AnActionButton yeni IDE sürümlerinde kullanımdan kalktığı için araç çubuğu yerine düz buton.
+            add(JPanel(BorderLayout(0, JBUI.scale(2))).apply {
+                add(row(fetchReposBtn), BorderLayout.NORTH)
+                add(comment("Bir repo PR'ı veya yerel deposu incelenirken genel kurallara ek olarak kullanılır. Ortak talimat reposundaki kurallar bunlardan önce uygulanır. Çift tıklayarak düzenleyin."), BorderLayout.SOUTH)
+            }, BorderLayout.SOUTH)
         }
 
         mainPanel = FormBuilder.createFormBuilder()

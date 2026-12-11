@@ -51,11 +51,12 @@ intellijPlatform {
         version = pluginVersion
         ideaVersion {
             sinceBuild = pluginSinceBuild
-            untilBuild = pluginUntilBuild
+            // Boş bırakılırsa until-build yazılmaz; yeni IDE sürümleri eklentiyi "uyumsuz" saymaz.
+            untilBuild = provider { pluginUntilBuild.trim().ifEmpty { null } }
         }
     }
 
-    // 2023.3 ile pluginUntilBuild arasındaki sürümlerde API/kayıt uyumluluğunu doğrular (gradlew verifyPlugin).
+    // pluginSinceBuild ve sonrasındaki sürümlerde API/kayıt uyumluluğunu doğrular (gradlew verifyPlugin).
     pluginVerification {
         ides {
             recommended()
@@ -83,7 +84,13 @@ tasks {
         options.release.set(17)
     }
     withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {
-        kotlinOptions.jvmTarget = "17"
+        kotlinOptions {
+            jvmTarget = "17"
+            // Kotlin stdlib IDE'den gelir; 2023.1 Kotlin 1.8 taşır. Daha yeni stdlib API'si kullanılırsa
+            // eski IDE'lerde NoSuchMethodError olur; bu ayar onu derleme hatasına çevirir.
+            apiVersion = "1.8"
+            languageVersion = "1.8"
+        }
     }
 
     test {

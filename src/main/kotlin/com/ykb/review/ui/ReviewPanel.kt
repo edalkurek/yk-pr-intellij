@@ -22,7 +22,6 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.vfs.LocalFileSystem
-import com.intellij.ui.ListSpeedSearch
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.SimpleColoredComponent
@@ -183,7 +182,7 @@ class ReviewPanel(private val project: Project, parentDisposable: Disposable) : 
                 if (e.keyCode == java.awt.event.KeyEvent.VK_ENTER) reviewSelected()
             }
         })
-        ListSpeedSearch.installOn(prList) { pr ->
+        com.ykb.review.util.SpeedSearchCompat.installOnList(prList) { pr: PullRequest ->
             "#${pr.ref.pullRequestId} ${pr.title} ${pr.ref.projectKey}/${pr.ref.repositorySlug} ${pr.authorName} ${pr.sourceBranch}"
         }
         prLoading.add(ScrollPaneFactory.createScrollPane(prList, true), BorderLayout.CENTER)

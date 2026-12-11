@@ -18,7 +18,6 @@ import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.SimpleTextAttributes
-import com.intellij.ui.TreeSpeedSearch
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.treeStructure.Tree
@@ -161,7 +160,7 @@ class FindingsView(private val actions: Actions) : JPanel(BorderLayout()), Occur
                 e.consume()
             }
         })
-        TreeSpeedSearch.installOn(tree, false) { path -> path.lastPathComponent?.toString().orEmpty() }
+        com.ykb.review.util.SpeedSearchCompat.installOnTree(tree) { path -> path.lastPathComponent?.toString().orEmpty() }
 
         // ---- detay
         detail.isEditable = false

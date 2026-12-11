@@ -75,6 +75,8 @@ Eklentiyi şirket içinde veya IDE'ye `Install Plugin from Disk...` ile kurmak �
 ```
 Üretilen paket: `build/distributions/yk-pr-intellij-<sürüm>.zip`
 
+**Desteklenen IDE sürümleri:** IntelliJ IDEA 2023.1 (build 231) ve sonrası; üst sınır yoktur. Eklenti 2023.1 platformuna karşı derlenir, böylece daha yeni bir API'nin yanlışlıkla kullanılması derleme hatası verir. Yeni sürümlerle uyumu `gradlew verifyPlugin` (GitHub Actions'ta otomatik) denetler.
+
 Sürüm paketleri depoya eklenmez (`.gitignore` içinde `*.zip`); GitHub Releases üzerinden dağıtılır.
 
 ---
